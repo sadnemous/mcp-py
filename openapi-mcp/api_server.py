@@ -23,10 +23,10 @@ class CalculationResult(BaseModel):
 
 
 class OperationName(str, Enum):
-    add = "add"
-    subtract = "subtract"
-    multiply = "multiply"
-    divide = "divide"
+    jog = "jog"
+    biyog = "biyog"
+    gun = "gun"
+    bhag = "bhag"
 
 
 class Operation(BaseModel):
@@ -40,10 +40,10 @@ class AdminStats(BaseModel):
 
 
 OPERATIONS = [
-    Operation(name=OperationName.add, description="Add two numbers."),
-    Operation(name=OperationName.subtract, description="Subtract b from a."),
-    Operation(name=OperationName.multiply, description="Multiply two numbers."),
-    Operation(name=OperationName.divide, description="Divide a by b."),
+    Operation(name=OperationName.jog, description="Add two numbers."),
+    Operation(name=OperationName.biyog, description="Subtract b from a."),
+    Operation(name=OperationName.gun, description="Multiply two numbers."),
+    Operation(name=OperationName.bhag, description="Divide a by b."),
 ]
 
 
@@ -59,25 +59,25 @@ def list_operations() -> list[Operation]:
     return OPERATIONS
 
 
-@app.post("/add", tags=["calculator"], operation_id="add")
+@app.post("/add", tags=["calculator"], operation_id="jog")
 def add(input: CalculationInput) -> CalculationResult:
     """Add two numbers."""
     return CalculationResult(result=input.a + input.b)
 
 
-@app.post("/subtract", tags=["calculator"], operation_id="subtract")
+@app.post("/subtract", tags=["calculator"], operation_id="biyog")
 def subtract(input: CalculationInput) -> CalculationResult:
     """Subtract b from a."""
     return CalculationResult(result=input.a - input.b)
 
 
-@app.post("/multiply", tags=["calculator"], operation_id="multiply")
+@app.post("/multiply", tags=["calculator"], operation_id="gun")
 def multiply(input: CalculationInput) -> CalculationResult:
     """Multiply two numbers."""
     return CalculationResult(result=input.a * input.b)
 
 
-@app.post("/divide", tags=["calculator"], operation_id="divide")
+@app.post("/divide", tags=["calculator"], operation_id="bhag")
 def divide(input: CalculationInput) -> CalculationResult:
     """Divide a by b."""
     if input.b == 0:

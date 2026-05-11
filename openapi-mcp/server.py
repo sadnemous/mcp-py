@@ -9,6 +9,9 @@ from fastmcp.server.providers.openapi import MCPType, RouteMap
 
 
 API_BASE_URL = os.getenv("CALCULATOR_API_BASE_URL", "http://127.0.0.1:8000")
+MCP_TRANSPORT = os.getenv("MCP_TRANSPORT", "stdio")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")
+MCP_PORT = int(os.getenv("MCP_PORT", "9000"))
 
 
 def load_openapi_spec(base_url: str) -> dict:
@@ -42,4 +45,13 @@ mcp = FastMCP.from_openapi(
 
 
 if __name__ == "__main__":
-    mcp.run(transport="stdio")
+    if MCP_TRANSPORT == "http":
+        mcp.run(transport="http", host=MCP_HOST, port=MCP_PORT)
+    elif MCP_TRANSPORT == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        print(
+            "Unsupported MCP_TRANSPORT value. Use 'stdio' or 'http'.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)

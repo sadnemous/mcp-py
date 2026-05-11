@@ -23,5 +23,6 @@ mcp = FastMCP.from_openapi(...)
 ```
 
 This version starts with HTTP API operations and lets FastMCP convert those
-OpenAPI operations into MCP tools. The HTTP API is mocked in-process with
-`httpx.MockTransport` so you can focus on how OpenAPI maps to MCP.
+OpenAPI operations into MCP tools. The current example uses a real local FastAPI
+server, demonstrates route maps, and can run the MCP server over stdio or
+Streamable HTTP.
