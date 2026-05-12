@@ -19,7 +19,7 @@ the generated MCP tool names:
 |---------------|-------------------|
 | `add` | `jog` |
 | `subtract` | `biyog` |
-| `multiply` | `gun` |
+| `multiply` | `customoperation` |
 | `divide` | `bhag` |
 
 ## What This Demonstrates
@@ -149,7 +149,7 @@ npx @modelcontextprotocol/inspector venv/bin/python server.py
 
 Expected MCP components:
 
-- Tools: `jog`, `biyog`, `gun`, `bhag`
+- Tools: `jog`, `biyog`, `customoperation`, `bhag`
 - Resources: `get_health`, `list_operations`
 - Excluded: `get_admin_stats`
 

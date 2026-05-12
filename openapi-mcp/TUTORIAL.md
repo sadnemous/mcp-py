@@ -57,7 +57,7 @@ arithmetic names. Those operation IDs become the MCP tool names:
 |---------------|-------------------|
 | `add` | `jog` |
 | `subtract` | `biyog` |
-| `multiply` | `gun` |
+| `multiply` | `customoperation` |
 | `divide` | `bhag` |
 
 ---
@@ -350,7 +350,7 @@ So this split feels natural:
 | `GET /operations` | Resource |
 | `POST /add` | Tool named `jog` |
 | `POST /subtract` | Tool named `biyog` |
-| `POST /multiply` | Tool named `gun` |
+| `POST /multiply` | Tool named `customoperation` |
 | `POST /divide` | Tool named `bhag` |
 | `GET /admin/stats` | Excluded |
 
@@ -447,7 +447,7 @@ Expected MCP tools:
 
 - `jog`
 - `biyog`
-- `gun`
+- `customoperation`
 - `bhag`
 
 Expected MCP resources:

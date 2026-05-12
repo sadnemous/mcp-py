@@ -25,7 +25,7 @@ class CalculationResult(BaseModel):
 class OperationName(str, Enum):
     jog = "jog"
     biyog = "biyog"
-    gun = "gun"
+    customoperation = "customoperation"
     bhag = "bhag"
 
 
@@ -42,7 +42,7 @@ class AdminStats(BaseModel):
 OPERATIONS = [
     Operation(name=OperationName.jog, description="Add two numbers."),
     Operation(name=OperationName.biyog, description="Subtract b from a."),
-    Operation(name=OperationName.gun, description="Multiply two numbers."),
+    Operation(name=OperationName.customoperation, description="Multiply two numbers."),
     Operation(name=OperationName.bhag, description="Divide a by b."),
 ]
 
@@ -71,7 +71,7 @@ def subtract(input: CalculationInput) -> CalculationResult:
     return CalculationResult(result=input.a - input.b)
 
 
-@app.post("/multiply", tags=["calculator"], operation_id="gun")
+@app.post("/multiply", tags=["calculator"], operation_id="customoperation")
 def multiply(input: CalculationInput) -> CalculationResult:
     """Multiply two numbers."""
     return CalculationResult(result=input.a * input.b)
