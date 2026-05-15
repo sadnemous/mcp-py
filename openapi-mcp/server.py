@@ -1,158 +1,57 @@
 from __future__ import annotations
 
-import json
-from urllib.parse import urlparse
+import os
+import sys
 
 import httpx
 from fastmcp import FastMCP
+from fastmcp.server.providers.openapi import MCPType, RouteMap
 
 
-OPENAPI_SPEC = {
-    "openapi": "3.1.0",
-    "info": {
-        "title": "Calculator API",
-        "version": "1.0.0",
-        "description": "A tiny calculator API used to demonstrate OpenAPI-backed MCP tools.",
-    },
-    "servers": [{"url": "https://calculator.local"}],
-    "paths": {
-        "/add": {
-            "post": {
-                "operationId": "add",
-                "summary": "Add two numbers.",
-                "requestBody": {"$ref": "#/components/requestBodies/CalculationInput"},
-                "responses": {"200": {"$ref": "#/components/responses/Calculation"}},
-            }
-        },
-        "/subtract": {
-            "post": {
-                "operationId": "subtract",
-                "summary": "Subtract b from a.",
-                "requestBody": {"$ref": "#/components/requestBodies/CalculationInput"},
-                "responses": {"200": {"$ref": "#/components/responses/Calculation"}},
-            }
-        },
-        "/multiply": {
-            "post": {
-                "operationId": "multiply",
-                "summary": "Multiply two numbers.",
-                "requestBody": {"$ref": "#/components/requestBodies/CalculationInput"},
-                "responses": {"200": {"$ref": "#/components/responses/Calculation"}},
-            }
-        },
-        "/divide": {
-            "post": {
-                "operationId": "divide",
-                "summary": "Divide a by b.",
-                "requestBody": {"$ref": "#/components/requestBodies/CalculationInput"},
-                "responses": {
-                    "200": {"$ref": "#/components/responses/Calculation"},
-                    "400": {"$ref": "#/components/responses/Error"},
-                },
-            }
-        },
-    },
-    "components": {
-        "requestBodies": {
-            "CalculationInput": {
-                "required": True,
-                "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "a": {
-                                    "type": "number",
-                                    "description": "The first number.",
-                                },
-                                "b": {
-                                    "type": "number",
-                                    "description": "The second number.",
-                                },
-                            },
-                            "required": ["a", "b"],
-                        }
-                    }
-                },
-            },
-        },
-        "responses": {
-            "Calculation": {
-                "description": "Calculation result.",
-                "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "properties": {"result": {"type": "number"}},
-                            "required": ["result"],
-                        }
-                    }
-                },
-            },
-            "Error": {
-                "description": "Calculation error.",
-                "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "properties": {"error": {"type": "string"}},
-                            "required": ["error"],
-                        }
-                    }
-                },
-            },
-        },
-    },
-}
+API_BASE_URL = os.getenv("CALCULATOR_API_BASE_URL", "http://127.0.0.1:8000")
+MCP_TRANSPORT = os.getenv("MCP_TRANSPORT", "stdio")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")
+MCP_PORT = int(os.getenv("MCP_PORT", "9000"))
 
 
-def calculate(path: str, a: float, b: float) -> float:
-    if path == "/add":
-        return a + b
-    if path == "/subtract":
-        return a - b
-    if path == "/multiply":
-        return a * b
-    if path == "/divide":
-        if b == 0:
-            raise ValueError("Cannot divide by zero.")
-        return a / b
-    raise ValueError(f"Unknown calculator operation: {path}")
-
-
-def handle_request(request: httpx.Request) -> httpx.Response:
-    parsed = urlparse(str(request.url))
-
+def load_openapi_spec(base_url: str) -> dict:
     try:
-        payload = json.loads(request.content)
-        a = float(payload["a"])
-        b = float(payload["b"])
-        result = calculate(parsed.path, a, b)
-    except (KeyError, IndexError, ValueError) as exc:
-        return httpx.Response(
-            status_code=400,
-            json={"error": str(exc)},
-            headers={"content-type": "application/json"},
+        response = httpx.get(f"{base_url}/openapi.json", timeout=5.0)
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPError as exc:
+        print(
+            "Could not load the calculator OpenAPI spec.\n"
+            f"Expected the HTTP API to be running at: {base_url}\n"
+            "Start it with: uvicorn api_server:app --reload --port 8000\n"
+            f"Original error: {exc}",
+            file=sys.stderr,
         )
-
-    return httpx.Response(
-        status_code=200,
-        content=json.dumps({"result": result}),
-        headers={"content-type": "application/json"},
-    )
+        raise SystemExit(1) from exc
 
 
-client = httpx.AsyncClient(
-    base_url="https://calculator.local",
-    transport=httpx.MockTransport(handle_request),
-)
+client = httpx.AsyncClient(base_url=API_BASE_URL)
+openapi_spec = load_openapi_spec(API_BASE_URL)
 
 mcp = FastMCP.from_openapi(
-    openapi_spec=OPENAPI_SPEC,
+    openapi_spec=openapi_spec,
     client=client,
     name="openapi-calculator",
+    route_maps=[
+        RouteMap(pattern=r"^/admin/.*", mcp_type=MCPType.EXCLUDE),
+        RouteMap(methods=["GET"], pattern=r".*", mcp_type=MCPType.RESOURCE),
+    ],
 )
 
 
 if __name__ == "__main__":
-    mcp.run(transport="stdio")
+    if MCP_TRANSPORT == "http":
+        mcp.run(transport="http", host=MCP_HOST, port=MCP_PORT)
+    elif MCP_TRANSPORT == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        print(
+            "Unsupported MCP_TRANSPORT value. Use 'stdio' or 'http'.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)

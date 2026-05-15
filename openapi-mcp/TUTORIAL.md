@@ -1,27 +1,27 @@
-# OpenAPI MCP Tutorial - From Direct Tools to an API-Backed Server
+# OpenAPI MCP Tutorial - Real HTTP API to MCP Server
 
 ## Table of Contents
 
 1. [What You Are Building](#1-what-you-are-building)
-2. [Why OpenAPI Changes the Mental Model](#2-why-openapi-changes-the-mental-model)
-3. [How the Pieces Fit Together](#3-how-the-pieces-fit-together)
-4. [Project Setup](#4-project-setup)
-5. [Walking Through `server.py`](#5-walking-through-serverpy)
-6. [How OpenAPI Operations Become MCP Tools](#6-how-openapi-operations-become-mcp-tools)
-7. [The Mock HTTP API](#7-the-mock-http-api)
-8. [Running and Inspecting the Server](#8-running-and-inspecting-the-server)
-9. [What Happens During a Tool Call](#9-what-happens-during-a-tool-call)
-10. [Comparing `using-fastmcp` and `openapi-mcp`](#10-comparing-using-fastmcp-and-openapi-mcp)
-11. [Common Questions to Ask Next](#11-common-questions-to-ask-next)
-12. [Next Experiments](#12-next-experiments)
+2. [The Big Idea](#2-the-big-idea)
+3. [Project Files](#3-project-files)
+4. [Build the Real HTTP API](#4-build-the-real-http-api)
+5. [Convert OpenAPI to MCP](#5-convert-openapi-to-mcp)
+6. [Route Maps](#6-route-maps)
+7. [Run Everything](#7-run-everything)
+8. [Test with MCP Inspector](#8-test-with-mcp-inspector)
+9. [Run with Streamable HTTP](#9-run-with-streamable-http)
+10. [VS Code Setup](#10-vs-code-setup)
+11. [Compare with Direct FastMCP](#11-compare-with-direct-fastmcp)
+12. [Questions to Explore Next](#12-questions-to-explore-next)
 
 ---
 
 ## 1. What You Are Building
 
-This directory contains an MCP server built from an OpenAPI document.
+This example turns a real HTTP API into an MCP server.
 
-The original `using-fastmcp` example exposes calculator functions directly:
+The direct FastMCP example in `using-fastmcp` starts with Python functions:
 
 ```python
 @mcp.tool()
@@ -29,314 +29,233 @@ def add(a: float, b: float) -> float:
     return a + b
 ```
 
-This `openapi-mcp` example exposes the same calculator behavior, but it starts
-from an HTTP API description:
+This OpenAPI example starts with an HTTP API:
 
-```python
-mcp = FastMCP.from_openapi(
-    openapi_spec=OPENAPI_SPEC,
-    client=client,
-    name="openapi-calculator",
-)
+```text
+POST /add
+POST /subtract
+POST /multiply
+POST /divide
+GET  /health
+GET  /operations
+GET  /admin/stats
 ```
 
-That is the core idea:
+FastAPI automatically publishes an OpenAPI spec at:
 
-```
-OpenAPI spec + HTTP client
-        │
-        ▼
-FastMCP.from_openapi(...)
-        │
-        ▼
-MCP server with generated tools
+```text
+http://127.0.0.1:8000/openapi.json
 ```
 
-The calculator API is mocked inside `server.py`, so you do not need to start a
-separate web server. This keeps the example focused on the OpenAPI-to-MCP
-translation.
+Then `server.py` loads that OpenAPI spec and asks FastMCP to generate MCP
+components from it.
+
+The HTTP paths stay in English, but the OpenAPI operation IDs use Bengali
+arithmetic names. Those operation IDs become the MCP tool names:
+
+| Old operation | New MCP tool name |
+|---------------|-------------------|
+| `add` | `jog` |
+| `subtract` | `biyog` |
+| `multiply` | `customoperation` |
+| `divide` | `bhag` |
 
 ---
 
-## 2. Why OpenAPI Changes the Mental Model
+## 2. The Big Idea
 
-With direct FastMCP, you design MCP tools first.
+The architecture has two processes:
 
-With OpenAPI-backed FastMCP, you usually start from an existing HTTP API:
+```text
+Process 1: FastAPI HTTP API
+  api_server.py
+  http://127.0.0.1:8000
+  /openapi.json
 
-- The API already has routes like `POST /add`
-- The API already has request and response schemas
-- The API may already have auth, headers, path parameters, query parameters, and errors
-- FastMCP reads the OpenAPI document and creates MCP components from those routes
+Process 2: MCP server
+  server.py
+  stdio or Streamable HTTP transport
+  FastMCP.from_openapi(...)
+```
 
-So the question changes from:
+The MCP server is a bridge:
 
-> "What Python functions should I expose as tools?"
+```text
+MCP client
+   |
+   | tools/call jog { "a": 2, "b": 3 }
+   v
+FastMCP-generated MCP tool
+   |
+   | POST http://127.0.0.1:8000/add
+   v
+FastAPI calculator API
+   |
+   | { "result": 5 }
+   v
+MCP client
+```
 
-to:
+With this style, the source of truth for available operations is the HTTP API's
+OpenAPI document.
 
-> "Which HTTP API operations should become MCP tools, resources, or be hidden?"
+There are two different HTTP ideas in this example:
 
-For this prototype, every OpenAPI route becomes an MCP tool. That is also
-FastMCP's default behavior.
+| HTTP Piece | Port | Purpose |
+|------------|------|---------|
+| Calculator API | `8000` | The real FastAPI service with `/openapi.json` |
+| MCP Streamable HTTP server | `9000` | The MCP endpoint clients connect to at `/mcp` |
+
+The MCP server reads the calculator API's OpenAPI spec, then serves MCP over
+either stdio or Streamable HTTP.
 
 ---
 
-## 3. How the Pieces Fit Together
-
-There are three layers in this example:
-
-| Layer | File / Object | Responsibility |
-|------|---------------|----------------|
-| OpenAPI description | `OPENAPI_SPEC` | Describes the calculator HTTP API |
-| HTTP client | `httpx.AsyncClient(...)` | Knows how to call that API |
-| MCP server | `FastMCP.from_openapi(...)` | Converts OpenAPI operations into MCP tools |
-
-The complete flow looks like this:
-
-```
-MCP client / Inspector
-        │
-        │ tools/list
-        ▼
-OpenAPI-generated MCP server
-        │
-        │ exposes tools from operationId values
-        ▼
-Tool list: add, subtract, multiply, divide
-
-
-MCP client / Inspector
-        │
-        │ tools/call add { "a": 2, "b": 3 }
-        ▼
-OpenAPI-generated MCP tool
-        │
-        │ POST /add with JSON body
-        ▼
-Mock HTTP API
-        │
-        │ { "result": 5 }
-        ▼
-MCP response
-```
-
-The MCP client never talks to the OpenAPI spec directly. The spec is used at
-server startup to generate MCP tools.
-
----
-
-## 4. Project Setup
-
-Current directory layout:
+## 3. Project Files
 
 ```text
 openapi-mcp/
-├── README.md
-├── TUTORIAL.md
-├── requirements.txt
-└── server.py
+├── api_server.py      # Real FastAPI HTTP API
+├── server.py          # MCP server generated from OpenAPI
+├── requirements.txt   # Dependencies
+├── README.md          # Quick start and VS Code config
+└── TUTORIAL.md        # This tutorial
 ```
 
-Create and activate a virtual environment:
+Install dependencies:
+
+Use Python 3.10 or newer. On this machine, `python3.14` is available and works
+with the current `fastmcp` package.
 
 ```bash
 cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
-python3 -m venv venv
+python3.14 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
+```
+
+Or use `uv`:
+
+```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+uv venv --python 3.14
+source .venv/bin/activate
+uv pip install -r requirements.txt
 ```
 
 `requirements.txt` contains:
 
 ```text
+fastapi
 fastmcp
+httpx
+uvicorn
 ```
-
-This is intentional. The OpenAPI integration used here comes from the
-standalone `fastmcp` package:
-
-```python
-from fastmcp import FastMCP
-```
-
-That differs from the original example, which imports from the official MCP SDK:
-
-```python
-from mcp.server.fastmcp import FastMCP
-```
-
-Both are useful to learn, but they are not exactly the same package path.
 
 ---
 
-## 5. Walking Through `server.py`
+## 4. Build the Real HTTP API
 
-### Imports
-
-```python
-from __future__ import annotations
-
-import json
-from urllib.parse import urlparse
-
-import httpx
-from fastmcp import FastMCP
-```
-
-Important pieces:
-
-- `httpx` is the HTTP client library
-- `FastMCP` is the MCP server framework
-- `urlparse` and `json` are only used because this example mocks an HTTP API
-
-In a real OpenAPI-backed server, you often would not write `handle_request(...)`
-or `calculate(...)`. You would point `httpx.AsyncClient` at a real API instead.
-
-### The OpenAPI Spec
+`api_server.py` creates a normal FastAPI app:
 
 ```python
-OPENAPI_SPEC = {
-    "openapi": "3.1.0",
-    "info": {
-        "title": "Calculator API",
-        "version": "1.0.0",
-    },
-    "servers": [{"url": "https://calculator.local"}],
-    "paths": {
-        "/add": {
-            "post": {
-                "operationId": "add",
-                "summary": "Add two numbers.",
-                "requestBody": {"$ref": "#/components/requestBodies/CalculationInput"},
-                "responses": {"200": {"$ref": "#/components/responses/Calculation"}},
-            }
-        },
-    },
-}
-```
-
-OpenAPI describes an HTTP API, not an MCP server.
-
-FastMCP reads this document and asks:
-
-- What routes exist?
-- What HTTP methods do they use?
-- What is each operation called?
-- What input schema does each operation expect?
-- What description should the generated MCP tool have?
-
-The most important field for MCP tool naming is `operationId`.
-
-For example:
-
-```json
-{
-  "operationId": "add",
-  "summary": "Add two numbers."
-}
-```
-
-becomes a generated MCP tool named something like:
-
-```text
-add
-```
-
-### Request Body Schema
-
-The calculator operations all reuse one request body:
-
-```python
-"CalculationInput": {
-    "required": True,
-    "content": {
-        "application/json": {
-            "schema": {
-                "type": "object",
-                "properties": {
-                    "a": {"type": "number"},
-                    "b": {"type": "number"},
-                },
-                "required": ["a", "b"],
-            }
-        }
-    },
-}
-```
-
-This is the OpenAPI version of the direct function signature:
-
-```python
-def add(a: float, b: float) -> float:
-```
-
-The MCP tool arguments are inferred from the JSON schema. The model or MCP
-client sees that `a` and `b` are required numbers.
-
-### Response Schema
-
-A successful calculation returns:
-
-```json
-{
-  "result": 5
-}
-```
-
-That shape is described in the OpenAPI spec:
-
-```python
-"Calculation": {
-    "description": "Calculation result.",
-    "content": {
-        "application/json": {
-            "schema": {
-                "type": "object",
-                "properties": {"result": {"type": "number"}},
-                "required": ["result"],
-            }
-        }
-    },
-}
-```
-
-This schema is useful documentation for clients. The actual response still comes
-from the HTTP API.
-
----
-
-## 6. How OpenAPI Operations Become MCP Tools
-
-The key line is:
-
-```python
-mcp = FastMCP.from_openapi(
-    openapi_spec=OPENAPI_SPEC,
-    client=client,
-    name="openapi-calculator",
+app = FastAPI(
+    title="Calculator API",
+    version="1.0.0",
+    description="A small real HTTP API used to demonstrate OpenAPI-backed MCP.",
 )
 ```
 
-`FastMCP.from_openapi(...)` needs two major inputs:
-
-| Argument | Meaning |
-|----------|---------|
-| `openapi_spec` | The OpenAPI document describing the HTTP API |
-| `client` | An `httpx.AsyncClient` used to call the HTTP API |
-
-The generated server uses the OpenAPI spec for tool definitions and the HTTP
-client for runtime execution.
-
-By default, FastMCP maps every OpenAPI endpoint to an MCP tool. In a larger API,
-you can customize this with route maps:
+The request model is:
 
 ```python
-from fastmcp.server.openapi import MCPType, RouteMap
+class CalculationInput(BaseModel):
+    a: float = Field(description="The first number.")
+    b: float = Field(description="The second number.")
+```
 
+That model becomes JSON Schema in OpenAPI. FastMCP later uses that schema to
+understand MCP tool input.
+
+The calculator endpoints are ordinary HTTP routes:
+
+```python
+@app.post("/add", tags=["calculator"], operation_id="jog")
+def add(input: CalculationInput) -> CalculationResult:
+    """Add two numbers."""
+    return CalculationResult(result=input.a + input.b)
+```
+
+Important details:
+
+- The route is `POST /add`
+- The OpenAPI operation id is `jog`
+- The request body is `CalculationInput`
+- The response body is `CalculationResult`
+
+FastMCP uses the OpenAPI operation id as the default MCP component name.
+
+The API also includes metadata routes:
+
+```python
+@app.get("/health", tags=["metadata"], operation_id="get_health")
+def get_health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/operations", tags=["metadata"], operation_id="list_operations")
+def list_operations() -> list[Operation]:
+    return OPERATIONS
+```
+
+These are `GET` routes, so this example maps them to MCP resources.
+
+Finally, the API includes an internal admin route:
+
+```python
+@app.get("/admin/stats", tags=["admin"], operation_id="get_admin_stats")
+def get_admin_stats() -> AdminStats:
+    return AdminStats(request_count=42, status="internal")
+```
+
+This route exists in the HTTP API, but we intentionally exclude it from MCP.
+
+---
+
+## 5. Convert OpenAPI to MCP
+
+`server.py` first decides where the API is running:
+
+```python
+API_BASE_URL = os.getenv("CALCULATOR_API_BASE_URL", "http://127.0.0.1:8000")
+```
+
+Then it loads the OpenAPI document:
+
+```python
+def load_openapi_spec(base_url: str) -> dict:
+    response = httpx.get(f"{base_url}/openapi.json", timeout=5.0)
+    response.raise_for_status()
+    return response.json()
+```
+
+This means the HTTP API must already be running before the MCP server starts.
+
+Next it creates an HTTP client:
+
+```python
+client = httpx.AsyncClient(base_url=API_BASE_URL)
+```
+
+That client is what generated MCP tools and resources use at runtime.
+
+Finally, FastMCP creates the server:
+
+```python
 mcp = FastMCP.from_openapi(
-    openapi_spec=spec,
+    openapi_spec=openapi_spec,
     client=client,
+    name="openapi-calculator",
     route_maps=[
         RouteMap(pattern=r"^/admin/.*", mcp_type=MCPType.EXCLUDE),
         RouteMap(methods=["GET"], pattern=r".*", mcp_type=MCPType.RESOURCE),
@@ -344,315 +263,351 @@ mcp = FastMCP.from_openapi(
 )
 ```
 
-That is useful because not every HTTP endpoint is a good MCP tool. Some routes
-are too low-level, too dangerous, too noisy, or better represented as resources.
+The MCP server can run in two transport modes:
 
-For learning, this calculator keeps the default mapping because all four
-operations are simple actions.
+```python
+MCP_TRANSPORT = os.getenv("MCP_TRANSPORT", "stdio")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")
+MCP_PORT = int(os.getenv("MCP_PORT", "9000"))
+```
+
+```python
+if MCP_TRANSPORT == "http":
+    mcp.run(transport="http", host=MCP_HOST, port=MCP_PORT)
+elif MCP_TRANSPORT == "stdio":
+    mcp.run(transport="stdio")
+```
+
+In FastMCP, `transport="http"` means Streamable HTTP. It starts a long-running
+HTTP MCP server, usually reachable at `/mcp`.
 
 ---
 
-## 7. The Mock HTTP API
+## 6. Route Maps
 
-This example does not start a real HTTP server. Instead, it uses:
+By default, FastMCP converts every OpenAPI endpoint into an MCP tool.
 
-```python
-client = httpx.AsyncClient(
-    base_url="https://calculator.local",
-    transport=httpx.MockTransport(handle_request),
-)
-```
+Route maps let you change that.
 
-`httpx.MockTransport` intercepts outgoing HTTP requests and sends them to a
-local Python function:
+This example uses:
 
 ```python
-def handle_request(request: httpx.Request) -> httpx.Response:
-    parsed = urlparse(str(request.url))
-
-    try:
-        payload = json.loads(request.content)
-        a = float(payload["a"])
-        b = float(payload["b"])
-        result = calculate(parsed.path, a, b)
-    except (KeyError, IndexError, ValueError) as exc:
-        return httpx.Response(status_code=400, json={"error": str(exc)})
-
-    return httpx.Response(status_code=200, content=json.dumps({"result": result}))
+route_maps=[
+    RouteMap(pattern=r"^/admin/.*", mcp_type=MCPType.EXCLUDE),
+    RouteMap(methods=["GET"], pattern=r".*", mcp_type=MCPType.RESOURCE),
+]
 ```
 
-This gives you the same shape as a real API call:
+FastMCP checks route maps in order.
+
+### Rule 1: Exclude Admin Routes
+
+```python
+RouteMap(pattern=r"^/admin/.*", mcp_type=MCPType.EXCLUDE)
+```
+
+This matches:
 
 ```text
-POST https://calculator.local/add
-Content-Type: application/json
-
-{ "a": 2, "b": 3 }
+/admin/stats
 ```
 
-but without network setup.
+The route is not exposed through MCP at all. It should not appear as a tool,
+resource, or resource template.
 
-The calculator logic is plain Python:
+This is useful for:
+
+- internal endpoints
+- dangerous admin operations
+- routes not meant for LLM use
+- implementation details
+
+### Rule 2: Convert GET Routes to Resources
 
 ```python
-def calculate(path: str, a: float, b: float) -> float:
-    if path == "/add":
-        return a + b
-    if path == "/subtract":
-        return a - b
-    if path == "/multiply":
-        return a * b
-    if path == "/divide":
-        if b == 0:
-            raise ValueError("Cannot divide by zero.")
-        return a / b
-    raise ValueError(f"Unknown calculator operation: {path}")
+RouteMap(methods=["GET"], pattern=r".*", mcp_type=MCPType.RESOURCE)
 ```
 
-In a real project, this function would probably live in your web API service,
-not inside the MCP server.
+This matches:
+
+```text
+GET /health
+GET /operations
+```
+
+Those routes become MCP resources instead of tools.
+
+Conceptually:
+
+- Tools are actions
+- Resources are readable context
+
+So this split feels natural:
+
+| HTTP Route | MCP Mapping |
+|------------|-------------|
+| `GET /health` | Resource |
+| `GET /operations` | Resource |
+| `POST /add` | Tool named `jog` |
+| `POST /subtract` | Tool named `biyog` |
+| `POST /multiply` | Tool named `customoperation` |
+| `POST /divide` | Tool named `bhag` |
+| `GET /admin/stats` | Excluded |
+
+### Why POST Routes Still Become Tools
+
+There is no custom route map for `POST`.
+
+After your custom maps run, FastMCP applies its default mapping:
+
+```python
+RouteMap(mcp_type=MCPType.TOOL)
+```
+
+So the calculator `POST` routes become tools.
 
 ---
 
-## 8. Running and Inspecting the Server
+## 7. Run Everything
 
-### Run the server directly
+Terminal 1: start the HTTP API.
 
 ```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
+uvicorn api_server:app --reload --port 8000
+```
+
+Check the API:
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+Expected:
+
+```json
+{"status":"ok"}
+```
+
+Try a calculator call:
+
+```bash
+curl -X POST http://127.0.0.1:8000/add \
+  -H "Content-Type: application/json" \
+  -d '{"a":2,"b":3}'
+```
+
+Expected:
+
+```json
+{"result":5}
+```
+
+Terminal 2: start the MCP server with stdio.
+
+```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
 python server.py
 ```
 
-Like the first example, this starts a stdio MCP server. It waits for JSON-RPC
-messages on stdin and writes responses to stdout.
+It will wait for MCP JSON-RPC messages on stdin.
 
-Running it directly is useful as a smoke test, but it will appear to hang
-because it is waiting for an MCP client.
-
-### Run with MCP Inspector
-
-From `openapi-mcp`:
+For Streamable HTTP, keep the calculator API running and start the MCP server on
+another port:
 
 ```bash
-npx @modelcontextprotocol/inspector venv/bin/python server.py
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
+MCP_TRANSPORT=http MCP_HOST=127.0.0.1 MCP_PORT=9000 python server.py
 ```
 
-The inspector should show generated tools for:
+The MCP endpoint is:
 
-- `add`
-- `subtract`
-- `multiply`
-- `divide`
-
-Try calling:
-
-```json
-{
-  "a": 10,
-  "b": 5
-}
+```text
+http://127.0.0.1:9000/mcp
 ```
-
-Expected results:
-
-| Tool | Result |
-|------|--------|
-| `add` | `{ "result": 15 }` |
-| `subtract` | `{ "result": 5 }` |
-| `multiply` | `{ "result": 50 }` |
-| `divide` | `{ "result": 2 }` |
-
-Try `divide` with `b = 0` to see how an API error travels back through the MCP
-tool call.
 
 ---
 
-## 9. What Happens During a Tool Call
+## 8. Test with MCP Inspector
 
-Imagine the inspector calls:
+Keep the HTTP API running.
+
+Then start Inspector:
+
+```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
+npx @modelcontextprotocol/inspector venv/bin/python server.py
+```
+
+Expected MCP tools:
+
+- `jog`
+- `biyog`
+- `customoperation`
+- `bhag`
+
+Expected MCP resources:
+
+- `get_health`
+- `list_operations`
+
+Expected excluded operation:
+
+- `get_admin_stats`
+
+Try calling the `jog` tool with the same direct JSON body used by the HTTP API:
 
 ```json
 {
-  "name": "add",
-  "arguments": {
-    "a": 2,
-    "b": 3
+  "a": 2,
+  "b": 3
+}
+```
+
+---
+
+## 9. Run with Streamable HTTP
+
+Streamable HTTP is useful when you want the MCP server to be a long-running web
+service instead of a process launched by each client.
+
+Start the calculator API:
+
+```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
+uvicorn api_server:app --port 8000
+```
+
+Start the MCP server:
+
+```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
+MCP_TRANSPORT=http MCP_PORT=9000 python server.py
+```
+
+You now have:
+
+```text
+Calculator API:  http://127.0.0.1:8000
+OpenAPI spec:    http://127.0.0.1:8000/openapi.json
+MCP endpoint:    http://127.0.0.1:9000/mcp
+```
+
+You can connect a Streamable HTTP MCP client to:
+
+```text
+http://127.0.0.1:9000/mcp
+```
+
+This is different from stdio:
+
+| Transport | Who starts the MCP server? | Best for |
+|-----------|-----------------------------|----------|
+| stdio | The MCP client starts `python server.py` | local desktop clients |
+| Streamable HTTP | You start `server.py` as a web service | network clients and shared services |
+
+---
+
+## 10. VS Code Setup
+
+VS Code can start the MCP server, but it will not automatically start this
+example's HTTP API unless you configure a separate task or run it yourself.
+
+Start the API first:
+
+```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
+uvicorn api_server:app --port 8000
+```
+
+Then use a VS Code MCP config for stdio:
+
+```json
+{
+  "servers": {
+    "openapi-calculator": {
+      "type": "stdio",
+      "command": "/Users/soumen-macmini/work/ai/mcp-py/openapi-mcp/venv/bin/python",
+      "args": [
+        "/Users/soumen-macmini/work/ai/mcp-py/openapi-mcp/server.py"
+      ],
+      "env": {
+        "CALCULATOR_API_BASE_URL": "http://127.0.0.1:8000"
+      }
+    }
   }
 }
 ```
 
-The generated MCP server does roughly this:
+For Streamable HTTP, start both servers yourself:
 
-1. Finds the OpenAPI operation with `operationId: "add"`
-2. Validates or shapes the arguments using the OpenAPI request schema
-3. Builds an HTTP request:
-
-```text
-POST /add
-Content-Type: application/json
-
-{ "a": 2, "b": 3 }
+```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
+uvicorn api_server:app --port 8000
 ```
 
-4. Sends that request through the configured `httpx.AsyncClient`
-5. Receives:
+```bash
+cd /Users/soumen-macmini/work/ai/mcp-py/openapi-mcp
+source venv/bin/activate
+MCP_TRANSPORT=http MCP_PORT=9000 python server.py
+```
+
+Then configure VS Code to connect to the running endpoint:
 
 ```json
 {
-  "result": 5
+  "servers": {
+    "openapi-calculator-http": {
+      "type": "http",
+      "url": "http://127.0.0.1:9000/mcp"
+    }
+  }
 }
 ```
 
-6. Returns the HTTP response content to the MCP client
-
-So OpenAPI-backed MCP is a bridge:
-
-```text
-MCP tool call -> HTTP API request -> HTTP API response -> MCP tool result
-```
+If the API is not running, `server.py` exits with a clear error that it could
+not load `/openapi.json`.
 
 ---
 
-## 10. Comparing `using-fastmcp` and `openapi-mcp`
+## 11. Compare with Direct FastMCP
 
 | Question | `using-fastmcp` | `openapi-mcp` |
 |----------|-----------------|---------------|
-| Where do tools come from? | Python functions decorated with `@mcp.tool()` | OpenAPI operations |
-| What defines input schema? | Python type hints | OpenAPI JSON Schema |
-| What defines tool descriptions? | Python docstrings | OpenAPI `summary` / `description` |
-| What runs when a tool is called? | Your Python function | An HTTP request through `httpx` |
-| Best for | Purpose-built MCP servers | Wrapping existing HTTP APIs |
-| Main risk | You design too many custom tools manually | You expose too much of an API too mechanically |
+| Source of truth | Python tool functions | HTTP API and OpenAPI spec |
+| Input schema | Python type hints | OpenAPI JSON Schema |
+| Tool descriptions | Python docstrings | OpenAPI summary/description |
+| Runtime execution | Python function call | HTTP request |
+| Good for | Purpose-built MCP tools | Wrapping existing APIs |
+| Main design risk | Too much custom MCP glue | Exposing too much API surface |
 
-The direct FastMCP style is often better when you are designing tools
-specifically for an AI assistant.
-
-The OpenAPI style is powerful when you already have an API and want to quickly
-make it available through MCP.
-
-For serious production use, do not blindly expose every API route. Curate the
-surface area.
+OpenAPI-backed MCP is powerful, but it should still be curated. You usually do
+not want to expose every production API endpoint to an LLM client.
 
 ---
 
-## 11. Common Questions to Ask Next
+## 12. Questions to Explore Next
 
-As you explore, good follow-up questions become more specific. Here are some
-strong ones:
+Good next questions:
 
-- How does FastMCP decide the generated MCP tool name?
-- Should `GET` routes become MCP resources instead of tools?
-- How do I hide dangerous routes like `DELETE /users/{id}`?
-- How do I add authentication headers to the HTTP client?
-- How are path parameters like `/users/{user_id}` represented in MCP tool inputs?
-- How do query parameters differ from JSON request bodies?
-- How do OpenAPI tags map to MCP tags or metadata?
-- Can I rename generated tools to make them clearer for an LLM?
-- Can I customize generated tool descriptions?
-- When should I stop using auto-generated tools and write curated MCP tools manually?
+- How do I turn `GET /items/{id}` into a resource template instead of a resource?
+- Should all `POST` routes become tools, or only selected ones?
+- How do I exclude routes by OpenAPI tag instead of URL path?
+- How do I add authentication headers to `httpx.AsyncClient`?
+- How do I rename generated MCP components with `mcp_names`?
+- Can I add LLM-specific guidance to generated component descriptions?
+- Should the MCP server start the HTTP API, or should they remain separate?
+- How would this change for a real API hosted somewhere else?
+- When should I use stdio versus Streamable HTTP for MCP?
+- How should I secure a Streamable HTTP MCP endpoint?
 
-These questions are the real work of OpenAPI-backed MCP design.
-
----
-
-## 12. Next Experiments
-
-### Experiment 1: Add a `power` Operation
-
-Add this route to `OPENAPI_SPEC`:
-
-```python
-"/power": {
-    "post": {
-        "operationId": "power",
-        "summary": "Raise a to the power of b.",
-        "requestBody": {"$ref": "#/components/requestBodies/CalculationInput"},
-        "responses": {"200": {"$ref": "#/components/responses/Calculation"}},
-    }
-}
-```
-
-Then update `calculate(...)`:
-
-```python
-if path == "/power":
-    return a**b
-```
-
-Restart the inspector and check whether a new `power` tool appears.
-
-### Experiment 2: Rename a Generated Tool
-
-Try:
-
-```python
-mcp = FastMCP.from_openapi(
-    openapi_spec=OPENAPI_SPEC,
-    client=client,
-    name="openapi-calculator",
-    mcp_names={
-        "subtract": "minus",
-    },
-)
-```
-
-Then inspect whether the generated tool name changes.
-
-### Experiment 3: Exclude One Route
-
-Try excluding division:
-
-```python
-from fastmcp.server.openapi import MCPType, RouteMap
-
-mcp = FastMCP.from_openapi(
-    openapi_spec=OPENAPI_SPEC,
-    client=client,
-    name="openapi-calculator",
-    route_maps=[
-        RouteMap(pattern=r"^/divide$", mcp_type=MCPType.EXCLUDE),
-    ],
-)
-```
-
-Restart the server and check whether `divide` disappears from the tool list.
-
-### Experiment 4: Replace the Mock API with a Real API
-
-Instead of:
-
-```python
-client = httpx.AsyncClient(
-    base_url="https://calculator.local",
-    transport=httpx.MockTransport(handle_request),
-)
-```
-
-you would use:
-
-```python
-client = httpx.AsyncClient(base_url="https://your-api.example.com")
-```
-
-Then load the OpenAPI spec from a file or URL:
-
-```python
-import json
-from pathlib import Path
-
-OPENAPI_SPEC = json.loads(Path("openapi.json").read_text())
-```
-
-At that point, your MCP server becomes a real bridge to your HTTP API.
-
----
-
-## Key Takeaway
-
-Direct FastMCP teaches you how MCP tools work.
-
-OpenAPI-backed FastMCP teaches you how to turn an existing HTTP API into an MCP
-server.
-
-The skill is not just converting everything. The skill is deciding what should
-be exposed, how it should be named, how safe it is, and whether the generated
-tool is actually useful for an AI assistant.
+The deeper lesson: OpenAPI can generate an MCP server quickly, but good MCP
+design still means choosing the right surface area for an AI assistant.
